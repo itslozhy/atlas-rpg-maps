@@ -1365,8 +1365,11 @@ function createSheet(c,kind,nome,inv){const proprio=!S.master&&!inv&&(c.id===''|
   else if(kind==='npc'){S.npcs[sh.id]=sh;sh.nome=nome||'Novo NPC';}else{sh.owner=S.uid;(S.pcs[S.uid]=S.pcs[S.uid]||{})[sh.id]=sh;}
   logBase[sh.id]=clone(sh);queueSave(sh);location.hash='ficha-'+sh.id;return sh;}
 async function copyText(t){try{await navigator.clipboard.writeText(t);toast('Link copiado.');}catch(e){openModal(`<h2>Copie o link</h2><input class="field" style="padding:8px" value="${esc(t)}" readonly id="cpy"><div class="row" style="justify-content:flex-end"><button class="btn" data-close>Fechar</button></div>`);setTimeout(()=>$('#cpy').select(),30);}}
-function openModal(html){$('#modalBox').innerHTML=html;$('#modal').hidden=false;for(const b of $('#modalBox').querySelectorAll('[data-close]'))b.onclick=closeModal;const f=$('#modalBox').querySelector('input,textarea');if(f)setTimeout(()=>f.focus(),30);}
-function closeModal(){$('#modal').hidden=true;$('#modalBox').classList.remove('wide');}
+/* on phones a focused field opens the keyboard: focus by itself only with a mouse, and only a field you type in */
+const FINE=()=>{try{return matchMedia('(hover:hover) and (pointer:fine)').matches;}catch(e){return false;}};
+function openModal(html,o){const box=$('#modalBox');delete box.dataset.pv;box.innerHTML=html;$('#modal').hidden=false;for(const b of box.querySelectorAll('[data-close]'))b.onclick=closeModal;
+  if(!(o&&o.noFocus)&&FINE()){const f=box.querySelector('input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=file]):not([type=range]):not([disabled]),textarea');if(f)setTimeout(()=>f.focus({preventScroll:true}),30);}}
+function closeModal(){$('#modal').hidden=true;$('#modalBox').classList.remove('wide','xwide');delete $('#modalBox').dataset.pv;}
 $('#modal').addEventListener('click',e=>{if(e.target.id==='modal')closeModal();});window.addEventListener('keydown',e=>{if(e.key==='Escape'&&Mesa.view()==='fichas')closeModal();});
 function confirmBox(msg,ok){openModal(`<h2>Tem certeza?</h2><p>${esc(msg)}</p><div class="row" style="justify-content:flex-end"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="cfOk" style="background:var(--bad);border-color:var(--bad)">Apagar</button></div>`);$('#cfOk').onclick=()=>{closeModal();ok();};}
 
@@ -1735,7 +1738,7 @@ function viewInvite(app,id){crumbs([['Convite','#convite-'+id]]);
     const sh=createSheet(c,v.tipo==='npc'?'npc':'pc',n,{id});if(!sh)return;st.uso.ficha=sh.id;
     try{await db.doc('usados/'+id).set(st.uso);}catch(e){}
     if(db.entrar)resubscribe();};
-  if(can)setTimeout(()=>{const i=$('#joinNome');if(i)i.focus();},50);}
+  if(can&&FINE()&&!st.focado){st.focado=1;setTimeout(()=>{const i=$('#joinNome');if(i)i.focus({preventScroll:true});},50);}}
 
 /* ================= PLAYER CHANGE LOG ================= */
 /* A player's edits after "Concluir criação" go to pjs/<player>/logs, which only the master reads.
@@ -3095,7 +3098,7 @@ function portraitEditor(sh){const cur=sh.retrato||null;const curSpec=cur&&cur.ti
   const setC=(k,v)=>{hist.push(JSON.stringify(cspec));if(hist.length>40)hist.shift();cspec[k]=v;};
   const preview=()=>{const im=R.querySelector('.pvimg img');if(im)im.src=isK()?avatarURL(cspec,240):avatarURL(spec,240);};
   const draw=()=>{const ctl=R.querySelector('.avctl');const scr=ctl?ctl.scrollTop:0;
-    openModal(`<h2>Retrato</h2><div class="seg" id="pvMode">${modes.map(([m,n])=>`<button type="button" data-m="${m}" aria-pressed="${mode===m}">${n}</button>`).join('')}</div>
+    const html=(`<h2>Retrato</h2><div class="seg" id="pvMode">${modes.map(([m,n])=>`<button type="button" data-m="${m}" aria-pressed="${mode===m}">${n}</button>`).join('')}</div>
     <div class="pvwrap"><div class="pvside"><div class="pvimg">${isK()?`<img src="${avatarURL(cspec,240)}" alt="Prévia do retrato">`:mode==='avatar'?`<img src="${avatarURL(spec,240)}" alt="Prévia do retrato">`:img?`<img src="${esc(img)}" alt="Prévia do retrato">`:'<span class="note">Nenhuma imagem</span>'}</div>
       ${isK()?`<div class="row cbact"><button type="button" class="btn small" id="avRand">Sortear tudo</button><button type="button" class="btn small" id="cbTab">Sortear esta aba</button><button type="button" class="btn small" id="cbUndo" ${hist.length?'':'disabled'}>Desfazer</button></div>`:''}</div>
     ${isK()?`<div class="cbwrap"><div class="cbtabs" role="tablist">${TABS().map(([k,n])=>`<button type="button" role="tab" data-cbtab="${k}" aria-selected="${tab===k}">${n}</button>`).join('')}</div><div class="avctl">${CTL(cspec,tab)}</div></div>`
@@ -3105,6 +3108,8 @@ function portraitEditor(sh){const cur=sh.retrato||null;const curSpec=cur&&cur.ti
       <span class="lab">Roupa</span>${opts('roupa',AV.roupa)}${swatches('roupaCor',AV.roupaCor)}<span class="lab">Detalhe</span>${opts('extra',AV.extra)}<span class="lab">Fundo</span>${swatches('fundo',AV.fundo)}</div>`
     :`<div class="avctl"><label class="field"><span>Imagem (JPG ou PNG)</span><input type="file" id="pvFile" accept="image/*"></label><p class="note">A imagem é cortada em quadrado pelo centro e reduzida para caber na ficha.</p></div>`}</div>
     <div class="row" style="justify-content:flex-end">${cur?'<button class="btn danger" id="pvDel">Remover retrato</button>':''}<button class="btn" data-close>Cancelar</button><button class="btn primary" id="pvOk">Usar este retrato</button></div>`);
+    const box=$('#modalBox');if(!$('#modal').hidden&&box.dataset.pv){const t=document.createElement('div');t.innerHTML=html;for(const sel of ['#pvMode','.pvwrap']){const a=box.querySelector(sel),b=t.querySelector(sel);if(a&&b)a.replaceWith(b);}}
+    else openModal(html,{noFocus:true});box.dataset.pv='1';
     $('#modalBox').classList.add('wide','xwide');const nc=R.querySelector('.avctl');if(nc&&ctl)nc.scrollTop=scr;
     for(const b of R.querySelectorAll('#pvMode button'))b.onclick=()=>{if(mode==='chibi')chS=cspec;if(mode==='demon')dmS=cspec;mode=b.dataset.m;if(mode==='chibi')cspec=chS;if(mode==='demon')cspec=dmS;if(isK())tab=TABS()[0][0];hist.length=0;draw();};
     for(const b of R.querySelectorAll('[data-av]'))b.onclick=()=>{spec[b.dataset.av]=b.dataset.v;draw();};

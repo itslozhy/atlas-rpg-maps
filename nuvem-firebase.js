@@ -77,20 +77,35 @@ async function boot(){
   catch(e){gate('<h2>Sem conexão</h2><p>Não consegui carregar o Firebase. Confira a internet e recarregue a página.</p><div class="row"><button class="p" onclick="location.reload()">Recarregar</button><button id="nvLocal">Usar sem conta</button></div>');
     document.getElementById('nvLocal').onclick=()=>{gate(null);};return false;}
   const fa=app.initializeApp(FIREBASE_CONFIG);state.A=A;state.F=F;state.fs=F.getFirestore(fa);state.auth=A.getAuth(fa);
-  try{await A.getRedirectResult(state.auth);}catch(e){}
+  let redirErr='';try{await A.getRedirectResult(state.auth);}catch(e){redirErr=e&&e.code||'erro';}
   const user=await new Promise(res=>{const off=A.onAuthStateChanged(state.auth,u=>{off();res(u);});});
+  let tried=null;try{tried=sessionStorage.getItem('mesa.redir');sessionStorage.removeItem('mesa.redir');}catch(e){}
+  if(!user&&(tried||redirErr))return askLogin('O login voltou sem a sua conta: este navegador bloqueou o login por redirecionamento. Toque em Entrar de novo e permita a janela do Google, ou abra o site no Chrome ou no Safari.');
   return user?afterLogin(user):askLogin();}
-function askLogin(msg){return new Promise(res=>{
+const UA=navigator.userAgent||'';
+const INAPP=/FBAN|FBAV|FB_IAB|Instagram|Line\/|TikTok|musical_ly|BytedanceWebview|Snapchat|Discord|Twitter|; wv\)/i.test(UA)||(/iPhone|iPad|iPod/.test(UA)&&!/Safari\//.test(UA));
+const ANDROID=/Android/i.test(UA);
+const FINE=()=>{try{return matchMedia('(hover:hover) and (pointer:fine)').matches;}catch(e){return false;}};
+function inAppGate(res){const url=location.href;const intent='intent://'+url.replace(/^https?:\/\//,'')+'#Intent;scheme=https;package=com.android.chrome;end';
+  gate(`<h2>Abra no navegador</h2><p>Você abriu o link dentro de um aplicativo (Instagram, Discord, WhatsApp, TikTok…). O Google não deixa entrar com a conta por aqui.</p>
+    <p>${ANDROID?'Toque em <b>Abrir no Chrome</b>, ou no menu ⋮ do aplicativo escolha <b>Abrir no navegador</b>.':'Toque no menu do aplicativo (⋯ ou o ícone de compartilhar) e escolha <b>Abrir no Safari</b>. Ou copie o link e cole no Safari.'}</p>
+    <div class="row">${ANDROID?`<a class="p" href="${esc(intent)}" style="text-decoration:none;border-radius:8px;padding:8px 14px;background:#6e2a24;color:#fff">Abrir no Chrome</a>`:''}<button id="nvCopy">Copiar o link</button><button id="nvTry">Tentar entrar mesmo assim</button><button id="nvLocal">Usar sem conta</button></div><p class="err" id="nvCopyMsg"></p>`);
+  document.getElementById('nvCopy').onclick=async()=>{try{await navigator.clipboard.writeText(url);document.getElementById('nvCopyMsg').textContent='Link copiado. Cole no navegador.';}catch(e){document.getElementById('nvCopyMsg').textContent=url;}};
+  document.getElementById('nvTry').onclick=()=>res(askLogin('',true));
+  document.getElementById('nvLocal').onclick=()=>{gate(null);res(false);};}
+function askLogin(msg,force){if(INAPP&&!force)return new Promise(res=>inAppGate(res));return new Promise(res=>{
   gate(`<h2>Mesa do Mestre</h2><p>Entre com sua conta Google para ver as mesas, as fichas e o mapa ao vivo. O mestre e os jogadores usam a mesma página.</p>${msg?`<p class="err">${esc(msg)}</p>`:''}
     <div class="row"><button class="p" id="nvIn">Entrar com Google</button><button id="nvLocal">Usar sem conta (salva só neste navegador)</button></div>`);
   document.getElementById('nvIn').onclick=async()=>{const p=new state.A.GoogleAuthProvider();p.setCustomParameters({prompt:'select_account'});
     try{const r=await state.A.signInWithPopup(state.auth,p);res(await afterLogin(r.user));}
-    catch(e){if(e&&(e.code==='auth/popup-blocked'||e.code==='auth/operation-not-supported-in-this-environment')){await state.A.signInWithRedirect(state.auth,p);return;}
+    catch(e){if(e&&(e.code==='auth/popup-blocked'||e.code==='auth/operation-not-supported-in-this-environment')){try{sessionStorage.setItem('mesa.redir',String(Date.now()));}catch(x){}await state.A.signInWithRedirect(state.auth,p);return;}
       if(e&&e.code==='auth/unauthorized-domain'){res(askLogin('Este endereço ainda não está autorizado no Firebase (Authentication › Settings › Authorized domains).'));return;}
       if(e&&e.code==='auth/popup-closed-by-user'){return;}res(askLogin('Não foi possível entrar agora. Tente de novo.'));}};
   document.getElementById('nvLocal').onclick=()=>{gate(null);res(false);};});}
 async function afterLogin(user){state.user=user;const {F,fs}=state;
-  let pf=null;try{const s=await F.getDoc(F.doc(fs,'perfis/'+user.uid));pf=s.exists()?s.data():null;}catch(e){}
+  let pf=null,falhou=false;try{const s=await F.getDoc(F.doc(fs,'perfis/'+user.uid));pf=s.exists()?s.data():null;}catch(e){falhou=true;}
+  if(falhou)return new Promise(res=>{gate('<h2>Sem conexão com o banco</h2><p>Você entrou, mas não consegui ler os seus dados agora. Confira a internet (ou troque entre Wi-Fi e dados móveis) e tente de novo.</p><div class="row"><button class="p" id="nvRetry">Tentar de novo</button><button id="nvOut2">Sair</button></div>');
+    document.getElementById('nvRetry').onclick=()=>{gate('<h2>Mesa do Mestre</h2><p>Conectando…</p>');res(afterLogin(user));};document.getElementById('nvOut2').onclick=async()=>{await state.A.signOut(state.auth);location.reload();};});
   if(!pf||!pf.user||!pf.nome)pf=await profileForm(user,pf,true);state.perfil=pf;
   try{const q=await F.getDocs(F.collection(fs,'usuarios/'+user.uid+'/espacos'));state.spaces=q.docs.map(d=>d.id);}catch(e){state.spaces=[];}
   /* which master's tables to show: the one in an invite link, the last one used, a table already joined, or your own */
@@ -126,7 +141,7 @@ function profileForm(user,cur,first){return new Promise(res=>{const {F,fs}=state
     b.set(F.doc(fs,'perfis/'+user.uid),novo);
     if(cur&&cur.user&&cur.user!==u)b.delete(F.doc(fs,'usernames/'+cur.user));
     try{await b.commit();gate(null);res(novo);}catch(e){er.textContent=e&&e.code==='permission-denied'?'Esse nome de usuário acabou de ser pego por outra pessoa. Escolha outro.':'Não foi possível salvar agora. Tente de novo.';check();}};
-  setTimeout(()=>(cur&&cur.user?ni:ui).focus(),30);});}
+  if(FINE())setTimeout(()=>(cur&&cur.user?ni:ui).focus(),30);});}
 async function chip(){const u=state.user;if(!u)return;let c=document.getElementById('nvChip');if(!c){c=document.createElement('div');c.id='nvChip';document.body.appendChild(c);}
   const pf=state.perfil||{};const papel=state.papel==='jogador'?'Jogador':state.papel==='mestre'?'Mestre':'';
   c.innerHTML=`<button type="button" id="nvPerfil" title="Editar perfil">${esc(pf.nome||'Conta')}${pf.user?` <small>@${esc(pf.user)}</small>`:''}</button>${papel?`<span class="nvsp">${esc(papel)}</span>`:''}<button type="button" id="nvHome" title="Tela inicial">Início</button><button type="button" id="nvOut">Sair</button>`;
